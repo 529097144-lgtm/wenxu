@@ -12,7 +12,7 @@ const cli=fileURLToPath(new URL("../wenxu.mjs",import.meta.url));
 const remote="https://example.com/image.png";
 
 test("HTML import preserves layout, resolves relative resources and keeps SMIL",()=>{
-  const source='<html><head><title>导入测试</title><base href="https://example.com/articles/"></head><body><section style="padding:15px;background:#eef3ed"><table><tr><td colspan="2">内容</td></tr></table><img src="cover.jpg" onerror="untrusted()"><svg viewBox="0 0 60 20"><rect width="60" height="20"><animate attributeName="opacity" dur="2s" values="1;.5;1"/></rect></svg><script>untrusted()</script></section></body></html>';
+  const source='<html><head><title>导入测试</title><base href="https://example.com/articles/"></head><body><section style="padding:15px;background:#eef3ed"><table><tr><td colspan="2">内容</td></tr></table><img src="cover.jpg" onerror="untrusted()"><svg viewBox="0 0 60 20"><rect width="60" height="20" role="button" tabindex="0" style="touch-action:manipulation"><animate attributeName="opacity" dur="2s" values="1;.5;1" begin="touchstart; click; load"/></rect></svg><script>untrusted()</script></section></body></html>';
   const result=spawnSync(process.execPath,[cli,"import","--format=html","--input=-","--output=-"],{encoding:"utf8",input:source});
   assert.equal(result.status,0,result.stderr);
   const {project}=JSON.parse(result.stdout);
@@ -22,6 +22,9 @@ test("HTML import preserves layout, resolves relative resources and keeps SMIL",
   assert.match(markup,/<td colspan="2">内容/);
   assert.match(markup,/src="https:\/\/example\.com\/articles\/cover\.jpg"/);
   assert.match(markup,/<animate attributeName="opacity"/);
+  assert.match(markup,/begin="touchstart;click"/);
+  assert.match(markup,/tabindex="0"/);
+  assert.match(markup,/touch-action:manipulation/);
   assert.doesNotMatch(markup,/untrusted|onerror|<script/);
 });
 test("image interactions have unique alphanumeric event targets and static mode includes all pictures",()=>{
