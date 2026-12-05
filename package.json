@@ -1,0 +1,23 @@
+{
+  "name": "wenxu-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "微信公众号图文排版编辑器、CLI 与本地 MCP 适配器",
+  "bin": {
+    "wenxu": "./wenxu.mjs"
+  },
+  "scripts": {
+    "start": "node wenxu.mjs serve",
+    "mcp": "node mcp.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "dist",
+    "wenxu.mjs",
+    "mcp.mjs",
+    "html_tree.py",
+    "README.md"
+  ]
+}

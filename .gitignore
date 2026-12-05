@@ -1,0 +1,7 @@
+.wenxu/
+node_modules/
+__pycache__/
+*.tgz
+*.zip
+dist/_qa-*
+
