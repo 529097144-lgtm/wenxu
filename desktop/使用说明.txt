@@ -1,0 +1,11 @@
+文序 · Windows x64 便携版
+
+解压全部文件，打开 Wenxu.exe。应用需要 Windows 10/11、.NET Framework 4.8 和 Microsoft Edge WebView2 Evergreen Runtime。
+WebView2 下载页 https://developer.microsoft.com/microsoft-edge/webview2/
+
+桌面版可以离线编辑、导入 HTML、管理本地素材并导出。文章引用的网络图片仍按原网址加载。
+编辑时会自动保存，重开后继续上次的草稿。保存时间显示在顶栏和画布底栏。
+Ctrl+Z 撤销，Ctrl+Shift+Z 或 Ctrl+Y 重做。完整快捷键在左侧「帮助」中。
+桌面与在线版各自保存草稿。迁移时在原版选择「导出文章 → 备份草稿 JSON」，再在另一版选择「导入 → 草稿 JSON」。
+导出互动稿时选择「SVG 互动」，然后复制正文富文本到公众号草稿。在微信手机端预览后再发布。
+下载文章后，打开 HTML 并点击「复制公众号正文」。内置贴纸随正文一并复制，导出窗口会显示上传贴纸的转换情况。

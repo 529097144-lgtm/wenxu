@@ -6,16 +6,21 @@
   <meta name="description" content="文序是一个支持公众号图文排版、图片和 SVG 互动的编辑器。">
   <title>文序 · 公众号排版工作台</title>
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="studio.css">
-  <script defer src="content.js"></script>
+  <link rel="stylesheet" href="studio.css?v=photo-workspace">
+  <link rel="stylesheet" href="workspace.css?v=export-formats">
+  <script defer src="content.js?v=word-export"></script>
   <script defer src="assets/builtin-image.js"></script>
-  <script defer src="library.js"></script>
-  <script defer src="export-file.js"></script>
-  <script defer src="studio.js"></script>
-  <script defer src="actions.js"></script>
-  <script defer src="image-effects.js"></script>
-  <script defer src="stickers.js"></script>
-  <script defer src="events.js"></script>
+  <script defer src="library.js?v=swipe"></script>
+  <script defer src="export-file.js?v=xiumi-import"></script>
+  <script defer src="xiumi.js?v=word-export"></script>
+  <script defer src="word-export.js?v=word-export"></script>
+  <script defer src="studio.js?v=shortcuts"></script>
+  <script defer src="autosave.js?v=autosave"></script>
+  <script defer src="actions.js?v=export-formats"></script>
+  <script defer src="image-effects.js?v=export-formats"></script>
+  <script defer src="stickers.js?v=svg-local"></script>
+  <script defer src="photo-frames.js?v=photo-workspace"></script>
+  <script defer src="events.js?v=export-formats"></script>
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
@@ -58,12 +63,12 @@
     <div class="brand"><img src="assets/mark.svg" width="37" height="37" alt=""><div><strong>文序</strong><span>公众号排版工作台</span></div></div>
     <div class="header-divider"></div>
     <button class="button subdued header-current" data-action="drafts" type="button"><svg><use href="#i-file"/></svg><span id="header-title">未命名图文</span><svg class="tiny"><use href="#i-down"/></svg></button>
-    <span id="header-save" class="saved"><span></span>已保存</span>
+    <span id="header-save" class="saved" role="status"><span></span><span id="save-label">正在打开草稿</span></span>
     <div class="header-actions">
       <button class="button subdued" data-action="new" type="button"><svg><use href="#i-plus"/></svg><span>新建</span></button>
-      <button class="button outline" data-action="import" type="button"><svg><use href="#i-upload"/></svg><span>导入</span></button>
-      <button class="button outline" data-action="preview" type="button"><svg><use href="#i-eye"/></svg><span>预览</span></button>
-      <button class="button primary" data-action="export" type="button"><svg><use href="#i-export"/></svg><span>导出文章</span></button>
+      <button class="button outline" data-action="import" type="button" title="导入（Ctrl+Alt+I）" aria-keyshortcuts="Control+Alt+I Meta+Alt+I"><svg><use href="#i-upload"/></svg><span>导入</span></button>
+      <button class="button outline" data-action="preview" type="button" title="预览（Ctrl+Alt+P）" aria-keyshortcuts="Control+Alt+P Meta+Alt+P"><svg><use href="#i-eye"/></svg><span>预览</span></button>
+      <button class="button primary" data-action="export" type="button" title="导出文章（Ctrl+Alt+E）" aria-keyshortcuts="Control+Alt+E Meta+Alt+E"><svg><use href="#i-export"/></svg><span>导出文章</span></button>
     </div>
   </header>
   <div class="workbench">
@@ -90,8 +95,8 @@
         </div>
       </div>
       <div class="toolbar" role="toolbar" aria-label="文字格式">
-        <button class="icon-button" data-action="undo" aria-label="撤销" title="撤销 (Ctrl+Z)"><svg><use href="#i-undo"/></svg></button>
-        <button class="icon-button" data-action="redo" aria-label="重做" title="重做 (Ctrl+Shift+Z)"><svg><use href="#i-redo"/></svg></button>
+        <button class="icon-button" data-action="undo" aria-label="撤销" title="撤销 (Ctrl+Z)" aria-keyshortcuts="Control+Z Meta+Z"><svg><use href="#i-undo"/></svg></button>
+        <button class="icon-button" data-action="redo" aria-label="重做" title="重做 (Ctrl+Shift+Z)" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"><svg><use href="#i-redo"/></svg></button>
         <span class="separator"></span>
         <select id="format-size" title="文字字号" aria-label="文字字号"><option value="">字号</option><option>12</option><option>14</option><option>15</option><option>16</option><option>18</option><option>20</option><option>24</option><option>28</option><option>32</option><option>40</option></select>
         <button class="icon-button" data-action="format" data-value="bold" aria-label="加粗" title="加粗 (Ctrl+B)"><svg><use href="#i-bold"/></svg></button>
@@ -111,7 +116,7 @@
       <div id="canvas-scroll" class="canvas-scroll">
         <article id="paper" class="paper"></article>
       </div>
-      <footer class="statusbar"><span id="counts">0 字 · 0 个区块</span><span id="connection">浏览器本地保存</span></footer>
+      <footer class="statusbar"><span id="counts">0 字 · 0 个区块</span><button type="button" id="connection" disabled>正在打开草稿</button></footer>
     </main>
     <aside class="inspector" aria-label="样式与文章结构">
       <div class="inspector-tabs" role="group" aria-label="属性栏">

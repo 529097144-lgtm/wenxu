@@ -16,7 +16,7 @@ const maxBytes = 85*1024*1024;
 const maxInput = 16*1024*1024;
 const portDefault = 4173;
 const formats = ["html","markdown","json"];
-const modes = ["stable","svg","web"];
+const modes = ["stable","wx-tap","svg","web","xiumi"];
 const browser = "http://127.0.0.1:";
 const type = {".html":"text/html; charset=utf-8",".css":"text/css; charset=utf-8",".js":"text/javascript; charset=utf-8",".webp":"image/webp",".svg":"image/svg+xml",".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".gif":"image/gif",".avif":"image/avif"};
 const labels = {
@@ -32,7 +32,7 @@ const labels = {
   "block update --draft ID --id BLOCK --data JSON":"编辑区块的文字、资源及样式。",
   "block move --draft ID --id BLOCK --index N":"移动区块到从零开始的位置。",
   "block remove --draft ID --id BLOCK":"移除指定区块。",
-  "export --draft ID --output PATH":"导出可直接打开并复制的 HTML。--mode stable|svg|web，--fragment 仅输出可粘贴正文。"
+  "export --draft ID --output PATH":"导出 HTML。--mode stable|wx-tap|svg|web|xiumi，--fragment 仅输出正文。"
 };
 const help = {name:"wenxu",version:1,language:"zh-CN",commands:labels,blockTypes:C.types,
   options:{"--server":"正在运行的文序本地地址，默认 "+browser+portDefault,"--file":"离线读取 .wenxu.json 草稿。修改时同文件保存，或指定 --output。","--input":"输入文件。使用 - 从标准输入读入。","--output":"输出文件。使用 - 将内容写到标准输出。","--data":"JSON 对象。PowerShell 可使用 --data-file PATH 避免多层引号。","--data-file":"用文件传递 JSON 对象，支持 -。","--include-title":"正文包含标题和作者","--include-cover":"正文包含封面","--include-summary":"正文包含摘要。"}};
@@ -88,9 +88,25 @@ function tree(sources) {
     const result = spawnSync(cmd,[...flags,"-I",helper],{input:JSON.stringify(sources),encoding:"utf8",maxBuffer:maxBytes*2,windowsHide:true});
     if (result.error?.code==="ENOENT") continue;
     if (result.error || result.status!==0) throw Error("HTML 解析失败 "+(result.error?.message ?? (result.stderr || "").trim().split("\n").at(-1)));
-    return JSON.parse(result.stdout);
+    return JSON.parse(result.stdout).map(C.publicationTree);
   }
   throw Error("HTML 导入或含富文本的草稿操作需要 Python 3，可通过 WENXU_PYTHON 指定解释器路径");
+}
+function stickerArtwork(doc,mode) {
+  if (mode==="web") return {};
+  const layers=doc.blocks.flatMap(item=>item.layers ?? []);
+  if (!layers.length) return {};
+  const stickers=[...new Set(layers.map(layer=>layer.src))].map(src=>[src,C.stickerSvgSource(src)]).filter(([,svg])=>svg);
+  const trees=tree(stickers.map(([,svg])=>svg));
+  const art=new Map();
+  for (const [i,[src]] of stickers.entries()) {
+    const vector=C.stickerVector(trees[i]);
+    if (vector) art.set(src,vector);
+  }
+  const linked=src=>/^(?:https:)?\/\/mmbiz\.(?:qpic|qlogo)\.cn\//i.test(src);
+  const needsProcessing=layers.some(layer=>!art.has(layer.src) && !linked(layer.src));
+  const note=needsProcessing?"部分贴纸仍使用原图片地址，可在文序编辑器重新导出以转换位图贴纸。":"";
+  return {stickerArt:art,note};
 }
 function sanitized(doc) {
   const project = C.shape(doc.project ?? doc);
@@ -321,10 +337,15 @@ async function main() {
     });
   } else if (top==="export") {
     const mode=opts.mode ?? "stable";
-    if (!modes.includes(mode)) throw Error("--mode 使用 stable、svg 或 web");
+    if (!modes.includes(mode)) throw Error("--mode 使用 stable、wx-tap、svg、web 或 xiumi");
     const doc=await embedded(await lookup(opts));
-    const options={mode,includeTitle:Boolean(opts["include-title"]),includeCover:Boolean(opts["include-cover"]),includeSummary:Boolean(opts["include-summary"])};
-    await output(opts.output,opts.fragment ? C.article(doc,options) : E.file(doc,options));
+    const options={mode,includeTitle:Boolean(opts["include-title"]),includeCover:Boolean(opts["include-cover"]),includeSummary:Boolean(opts["include-summary"]),...stickerArtwork(doc,mode)};
+    if (mode==="xiumi") {
+      const source=C.xiumiSource(tree([C.article(doc,options)])[0]);
+      await output(opts.output,opts.fragment ? source : E.xiumiFile(source,doc.title));
+    } else {
+      await output(opts.output,opts.fragment ? C.article(doc,options) : E.file(doc,options));
+    }
   } else throw Error("找不到该命令，请运行 node wenxu.mjs help");
 }
 main().catch(error=>{process.stderr.write("文序 CLI · "+error.message+"\n");process.exitCode=1;});

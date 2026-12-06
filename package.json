@@ -1,8 +1,17 @@
 {
   "name": "wenxu-studio",
-  "version": "1.0.0",
+  "version": "1.1.8",
   "private": true,
+  "license": "MIT",
   "description": "微信公众号图文排版编辑器、CLI 与本地 MCP 适配器",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/529097144-lgtm/wenxu.git"
+  },
+  "homepage": "https://github.com/529097144-lgtm/wenxu",
+  "bugs": {
+    "url": "https://github.com/529097144-lgtm/wenxu/issues"
+  },
   "bin": {
     "wenxu": "./wenxu.mjs"
   },

@@ -43,7 +43,7 @@ function addSticker(asset) {
   }
   state.inspect="style";
   renderInspector();
-  notify("拖动贴纸可改变位置。");
+  notify("拖动贴纸可移动，拖动角点可缩放。");
 }
 async function customSticker(file) {
   if (!file) return;
@@ -57,8 +57,21 @@ async function customSticker(file) {
 function renderStickerLayer(item, layer,index) {
   const focus=item.id===state.selected && layer.id===stickerPicker.selected;
   const css=C.layerCSS(layer,index);
-  if (focus && layer.depth==="back") css["z-index"]=65;
-  return '<button type="button" class="sticker-node'+(focus?" active":"")+'" aria-pressed="'+focus+'" aria-label="'+e(layer.name)+" 贴纸"+'" data-layer="'+layer.id+'" style="'+e(C.styles(css))+'"><img src="'+e(layer.src)+'" alt="" draggable="false"></button>';
+  const depth=css["z-index"];
+  const image='<img src="'+e(layer.src)+'" alt="" draggable="false">';
+  const art='<span class="sticker-art" aria-hidden="true" data-sticker-art="'+layer.id+'" style="'+e(C.styles(css))+'">'+image+'</span>';
+  if (focus) css["z-index"]=65;
+  css.opacity=1;
+  return art+'<button type="button" class="sticker-node'+(focus?" active":"")+'" aria-pressed="'+focus+'" aria-label="'+e(layer.name)+' 贴纸" data-layer="'+layer.id+'" data-layer-z="'+depth+'" style="'+e(C.styles(css))+'">'+image
+    +["nw","ne","sw","se"].map(corner=>'<span class="sticker-resize '+corner+'" aria-hidden="true" title="拖动缩放"></span>').join("")+'</button>';
+}
+function syncStickerSelection() {
+  all(".sticker-node",paper).forEach(node=>{
+    const active=node.closest(".block").dataset.block===state.selected && node.dataset.layer===stickerPicker.selected;
+    node.classList.toggle("active",active);
+    node.setAttribute("aria-pressed",active);
+    node.style.zIndex=active?65:node.dataset.layerZ;
+  });
 }
 function stickerControls(item) {
   const layers = item.layers ?? [];
@@ -68,10 +81,11 @@ function stickerControls(item) {
     +ib("上移贴纸图层","sticker-up","up",layer.id,i===layers.length-1)
     +ib("下移贴纸图层","sticker-down","down",layer.id,i===0)+'</div>').reverse().join("");
   return group("贴纸图层",reorder
-    +(current ? choice("l.depth","与正文关系",[["front","内容前方"],["back","内容后方"]],current.depth)
+    +(current ? choice("l.depth","与正文关系",[["front","盖在文字和图片上方"],["back","放在文字和图片下方"]],current.depth)
       +numeric("l.x","横向位置（%）",current.x,0,100,.1)+numeric("l.y","纵向位置（%）",current.y,0,100,.1)
       +numeric("l.width","宽度（%）",current.width,4,100,.1)+numeric("l.rotate","旋转（度）",current.rotate,-180,180)
-      +numeric("l.opacity","透明度（%）",current.opacity,0,100)+button("删除贴纸","sticker-delete",{class:"button outline small danger",icon:"trash",value:current.id}) : "")
+      +numeric("l.opacity","透明度（%）",current.opacity,0,100)+button("删除贴纸","sticker-delete",{class:"button outline small danger",icon:"trash",value:current.id})
+      +'<p class="settings-note">拖动贴纸角点缩放，按 Delete 删除选中的贴纸。</p>' : "")
     +'<div class="block-actions">'+button("添加贴纸","stickers",{class:"button outline small",icon:"star",value:item.id})+'</div>'
     +(item.type==="stickers"?numeric("b.stageHeight","贴纸区高度",item.stageHeight,45,750):""));
 }
@@ -88,7 +102,7 @@ function stickerAction(action,value) {
   const index=item.layers.findIndex(layer=>layer.id===value);
   if (index<0) return;
   if (action==="sticker-select") {
-    stickerPicker.selected=value;renderInspector();renderPaper();jump(item.id);
+    selectBlock(item.id,true,value);
   } else if (action==="sticker-delete") mutate(()=>{
     item.layers.splice(index,1);
     stickerPicker.selected=item.layers.at(-1)?.id ?? null;
@@ -107,56 +121,59 @@ function stickerDrag(event) {
   const node=event.target.closest(".sticker-node");
   const frame=node?.closest(".sticker-frame");
   const blockNode=node?.closest(".block");
-  if (!node || !frame || event.button!==0) return;
+  if (!frame || !blockNode || event.button!==0 || !event.isPrimary || stickerPicker.drag) return;
   const item=state.doc.blocks.find(x=>x.id===blockNode.dataset.block);
   const layer=item?.layers?.find(x=>x.id===node.dataset.layer);
   if (!layer) return;
+  const handle=event.target.closest(".sticker-resize");
+  const corner=handle && resizeCorner(handle,node);
   event.preventDefault();
-  selectBlock(item.id);
-  stickerPicker.selected=layer.id;
-  all(".sticker-node",paper).forEach(el=>{
-    el.classList.toggle("active",el===node);
-    el.setAttribute("aria-pressed",el===node);
-  });
-  node.style.zIndex=65;
+  selectBlock(item.id,false,layer.id);
+  node.focus({preventScroll:true});
   node.setPointerCapture(event.pointerId);
-  stickerPicker.drag={node,frame,layer,x:layer.x,y:layer.y,startX:event.clientX,startY:event.clientY,changed:false};
-  renderInspector();
+  stickerPicker.drag={node,art:q('[data-sticker-art="'+layer.id+'"]',frame),frame,layer,corner,pointer:event.pointerId,startX:event.clientX,startY:event.clientY,next:null};
 }
 function moveSticker(event) {
   const drag=stickerPicker.drag;
-  if (!drag) return;
+  if (!drag || drag.pointer!==event.pointerId) return;
   const rect=drag.frame.getBoundingClientRect();
   if (!rect.width || !rect.height) return;
   const dx=event.clientX-drag.startX;
   const dy=event.clientY-drag.startY;
-  if (!drag.changed && Math.abs(dx)+Math.abs(dy)<3) return;
-  drag.changed=true;
-  drag.nextX=Math.round(C.number(drag.x+100*dx/rect.width,0,100,drag.x)*10)/10;
-  drag.nextY=Math.round(C.number(drag.y+100*dy/rect.height,0,100,drag.y)*10)/10;
-  drag.node.style.left=drag.nextX+"%";
-  drag.node.style.top=drag.nextY+"%";
+  if (!drag.next && Math.hypot(dx,dy)<3) return;
+  const rounded = (value,min,max) => Math.round(C.number(value,min,max,min)*10)/10;
+  if (drag.corner) {
+    drag.next={width:rounded(drag.layer.width*cornerScale(drag.corner,dx,dy),4,100)};
+  } else {
+    drag.next={x:rounded(drag.layer.x+100*dx/rect.width,0,100),y:rounded(drag.layer.y+100*dy/rect.height,0,100)};
+  }
+  for (const [key,css] of [["width","width"],["x","left"],["y","top"]]) {
+    if (key in drag.next) {
+      drag.node.style[css]=drag.next[key]+"%";
+      drag.art.style[css]=drag.next[key]+"%";
+    }
+  }
 }
-function stopSticker(accept=true) {
+function stopSticker(event) {
   const active=stickerPicker.drag;
-  if (!active) return;
+  if (!active || active.pointer!==event.pointerId) return;
   stickerPicker.drag=null;
-  if (active.changed && accept) mutate(()=>{active.layer.x=active.nextX;active.layer.y=active.nextY;});
-  else {
-    const index=selected()?.layers?.indexOf(active.layer) ?? 0;
-    active.node.style.zIndex=active.layer.depth==="back"?65:C.layerCSS(active.layer,index)["z-index"];
-    active.node.style.left=active.layer.x+"%";
-    active.node.style.top=active.layer.y+"%";
+  if (event.type==="pointerup" && active.next && selected()?.layers?.includes(active.layer) && Object.keys(active.next).some(key=>active.next[key]!==active.layer[key])) {
+    mutate(()=>Object.assign(active.layer,active.next));
+    q('.block.selected .sticker-node.active',paper)?.focus({preventScroll:true});
+    return;
+  }
+  for (const element of [active.node,active.art]) {
+    element.style.width=active.layer.width+"%";
+    element.style.left=active.layer.x+"%";
+    element.style.top=active.layer.y+"%";
   }
 }
 paper.addEventListener("pointerdown",stickerDrag);
 paper.addEventListener("pointermove",moveSticker);
-paper.addEventListener("pointerup",()=>stopSticker());
-paper.addEventListener("pointercancel",()=>stopSticker(false));
-paper.addEventListener("click",event=>{
-  const node=event.target.closest(".sticker-node");
-  if (node && event.detail===0) stickerAction("sticker-select",node.dataset.layer);
-});
+paper.addEventListener("pointerup",stopSticker);
+paper.addEventListener("pointercancel",stopSticker);
+paper.addEventListener("lostpointercapture",stopSticker);
 
 function loadStickerImage(source) {
   return new Promise((resolve,reject)=>{
@@ -168,47 +185,108 @@ function loadStickerImage(source) {
     img.src=globalThis.WENXU_BUILTIN_IMAGES?.[source] ?? source;
   });
 }
-async function paintStickers(item) {
-  if (!item.layers?.length || !(item.type==="stickers" || item.type==="image" && item.src && !item.caption)) return null;
-  const width=1000;
-  const [base,graphics]=await Promise.all([item.type==="image"?loadStickerImage(item.src):null,Promise.all(item.layers.map(layer=>loadStickerImage(layer.src)))]);
-  const baseRatio=base ? item.ratio==="wide"?2.45:item.ratio==="square"?1:base.naturalWidth/base.naturalHeight : 680/item.stageHeight;
-  const height=Math.min(3500,Math.max(1,Math.round(width/baseRatio)));
-  const canvas=document.createElement("canvas");
-  canvas.width=width;canvas.height=height;
-  const paint=canvas.getContext("2d");
-  const draw=(layer,i)=>{
-    const img=graphics[i];
-    const w=width*layer.width/100;
-    const h=w*img.naturalHeight/img.naturalWidth;
-    const x=width*layer.x/100;
-    const y=height*layer.y/100;
-    const angle=layer.rotate*Math.PI/180;
-    const halfX=(Math.abs(Math.cos(angle))*w+Math.abs(Math.sin(angle))*h)/2;
-    const halfY=(Math.abs(Math.sin(angle))*w+Math.abs(Math.cos(angle))*h)/2;
-    if (x-halfX<0 || x+halfX>width || y-halfY<0 || y+halfY>height) throw Error("有贴纸超出合成区");
-    paint.save();
-    paint.translate(x,y);paint.rotate(angle);paint.globalAlpha=layer.opacity/100;
-    paint.drawImage(img,-w/2,-h/2,w,h);paint.restore();
+function traceStickerPixels({data,width,height}) {
+  const colors=new Map();
+  const colorAt=index=>{
+    const offset=index*4;
+    const alpha=Math.round(data[offset+3]*8/255);
+    if (!alpha) return "";
+    return [data[offset],data[offset+1],data[offset+2]]
+      .map(channel=>Math.round(channel/17).toString(16)).join("")+alpha;
   };
-  item.layers.forEach((layer,i)=>{if (layer.depth==="back") draw(layer,i);});
-  if (base) {
-    const scale=Math.max(width/base.naturalWidth,height/base.naturalHeight);
-    const wide=base.naturalWidth*scale;
-    const tall=base.naturalHeight*scale;
-    paint.drawImage(base,(width-wide)/2,(height-tall)/2,wide,tall);
+  for (let y=0;y<height;y++) {
+    for (let x=0;x<width;) {
+      const color=colorAt(y*width+x);
+      let end=x+1;
+      while (end<width && colorAt(y*width+end)===color) end++;
+      if (color) {
+        const path=colors.get(color) ?? [];
+        path.push("M"+x+" "+y+"H"+end+"v1H"+x+"Z");
+        colors.set(color,path);
+      }
+      x=end;
+    }
   }
-  item.layers.forEach((layer,i)=>{if (layer.depth!=="back") draw(layer,i);});
-  return canvas.toDataURL("image/png");
+  return Array.from(colors,([color,path])=>{
+    const opacity=Number(color[3])/8;
+    return '<path fill="#'+color.slice(0,3)+'"'+(opacity===1?"":' fill-opacity="'+opacity+'"')+' d="'+path.join("")+'"></path>';
+  }).join("");
 }
-async function flattenStickerImages(project,mode) {
-  if (mode!=="stable" || !project.blocks.some(item=>item.layers?.length)) return project;
-  const ready=C.clone(project);
-  await Promise.all(ready.blocks.map(async (item,index)=>{
+async function traceSticker(source) {
+  const image=await loadStickerImage(source);
+  if (!image.naturalWidth || !image.naturalHeight) throw Error("贴纸图片尺寸不可用");
+  const canvas=document.createElement("canvas");
+  const paint=canvas.getContext("2d",{willReadFrequently:true});
+  const longest=Math.max(image.naturalWidth,image.naturalHeight);
+  // Keep big photos from generating a huge path for every colored pixel.
+  for (const resolution of [96,72,54,40,28]) {
+    const scale=Math.min(1,resolution/longest);
+    canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));
+    canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+    paint.imageSmoothingQuality="high";
+    paint.drawImage(image,0,0,canvas.width,canvas.height);
+    const source=traceStickerPixels(paint.getImageData(0,0,canvas.width,canvas.height));
+    if (source.length<24000 || resolution===28) return {viewBox:"0 0 "+canvas.width+" "+canvas.height,source};
+  }
+}
+async function prepareStickerArt(project) {
+  const art=new Map();
+  const unavailable=[];
+  const sources=new Map();
+  for (const item of project.blocks) {
+    for (const layer of item.layers ?? []) {
+      if (layer.src.startsWith("//")) layer.src="https:"+layer.src;
+      sources.set(layer.src,layer.name);
+    }
+  }
+  let rasterized=0;
+  let stillImages=0;
+  await Promise.all(Array.from(sources,async ([source,name])=>{
+    if (/^https:\/\/mmbiz\.(?:qpic|qlogo)\.cn\//i.test(source)) return;
+    const svg=C.stickerSvgSource(source);
+    if (svg) {
+      const vector=C.stickerVector(C.parseBrowser(svg));
+      if (vector) {art.set(source,vector);return;}
+    }
     try {
-      const src=await paintStickers(item);
-      if (src) ready.blocks[index]=C.block("image",{id:item.id,style:item.style,src,alt:item.alt || item.layers.map(layer=>layer.name).join("、"),url:item.url ?? ""});
-    } catch {}
+      art.set(source,await traceSticker(source));
+      rasterized++;
+      if (/^data:image\/gif;|\.gif(?:[?#]|$)/i.test(source)) stillImages++;
+    } catch {
+      unavailable.push(name);
+    }
   }));
-  return ready;
+  return {art,unavailable,rasterized,stillImages};
+}
+
+function findStickerSvgAnchors(project, root) {
+  const anchors=new Map();
+  for (const item of project.blocks) {
+    if (!item.layers?.length || !["html","svg","swap","imagefx","motion"].includes(item.type)) continue;
+    const frame=root.querySelector('[data-block="'+CSS.escape(item.id)+'"] > .sticker-frame');
+    if (!frame?.firstElementChild) continue;
+    const surface=frame.getBoundingClientRect();
+    if (!surface.width || !surface.height) continue;
+    const graphics=Array.from(frame.firstElementChild.querySelectorAll("svg")).filter(svg=>!svg.ownerSVGElement).map((svg,index)=>{
+      if (svg.querySelector('animate[attributeName="height"],set[attributeName="height"]')) return null;
+      const bounds=svg.getBoundingClientRect();
+      const box=svg.viewBox.baseVal;
+      const matrix=svg.getScreenCTM();
+      if (!matrix || !bounds.width || !bounds.height || !box.width || !box.height) return null;
+      return {index,bounds,matrix};
+    }).filter(Boolean);
+    const placements=new Map();
+    for (const layer of item.layers) {
+      const x=surface.left+surface.width*layer.x/100;
+      const y=surface.top+surface.height*layer.y/100;
+      const width=surface.width*layer.width/100;
+      const target=graphics.find(({bounds})=>x>=bounds.left && x<=bounds.right && y>=bounds.top && y<=bounds.bottom);
+      if (!target) continue;
+      const local=new DOMPoint(x,y).matrixTransform(target.matrix.inverse());
+      const scale=Math.hypot(target.matrix.a,target.matrix.b);
+      placements.set(layer.id,{index:target.index,x:local.x,y:local.y,width:width/scale});
+    }
+    if (placements.size) anchors.set(item.id,placements);
+  }
+  return anchors;
 }

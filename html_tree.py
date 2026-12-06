@@ -81,9 +81,6 @@ def parse(source):
     summary = next((entry["attrs"].get("content", "") for entry in head_nodes
                     if entry.get("name") == "meta" and entry["attrs"].get("name", "").lower() == "description"), "")
     children = body["children"] if body else [entry for entry in nodes if entry.get("name") not in HEAD | {"head"}]
-    export = next((entry for entry in children if "data-wenxu-body" in entry.get("attrs", {})), None)
-    if export:
-        children = export["children"]
     return {"title": title, "summary": summary, "base": base, "children": children}
 
 

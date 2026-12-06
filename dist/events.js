@@ -45,6 +45,7 @@ function markText(command,value) {
   const target = restoreSelection();
   if (!target) {notify("先选中要设置的文字。");return;}
   const sel = getSelection();
+  state.editingKey=null;
   if (command === "fontSize") {
     if (sel.isCollapsed) {
       mutate(()=>{selected().style.size=Number(value);});
@@ -64,6 +65,7 @@ function markText(command,value) {
     document.execCommand(command,false,value ?? null);
   }
   updateField(target);
+  state.editingKey=null;
   savedRange();
 }
 function applyProp(input) {
@@ -90,6 +92,7 @@ function applyProp(input) {
   if (!source) return;
   mutate(()=>{
     if (scope==="s" && key==="align" && !value) delete source[key];
+    else if (scope==="b" && key==="src" && block.type==="image") putPhoto(block,value,block.alt);
     else source[key]=value;
   });
 }
@@ -177,9 +180,9 @@ async function handleAction(action,value,el) {
       const item = state.doc.blocks.find(x=>x.id===value);
       insert([{...C.clone(item),id:C.uid()}]);break;
     }
-    case "delete-block":
-      mutate(()=>{state.doc.blocks=state.doc.blocks.filter(x=>x.id!==value);state.selected=null;});break;
+    case "delete-block": deleteBlock(value);break;
     case "reset-style": if (active) mutate(()=>{active.style={};});break;
+    case "reset-photo-crop": if (active?.frame) mutate(()=>Object.assign(active,photoCropDefaults));break;
     case "theme": mutate(()=>{state.doc.settings.theme=value;});break;
     case "width":
       state.canvas=value;paper.classList.toggle("mobile",value==="mobile");fitTitle();
@@ -220,22 +223,7 @@ async function handleAction(action,value,el) {
     case "preview": preview();break;
     case "preview-width": options.previewSize=value;preview();break;
     case "export": exportDialog();break;
-    case "export-mode": options.exportMode=value;exportDialog();break;
-    case "download-json":
-      download(JSON.stringify({format:"wenxu-project",version:1,project:portableMedia(state.doc)},null,2),fileTitle()+".wenxu.json","application/json;charset=utf-8");notify("已下载草稿备份。");break;
-    case "download-html":
-      download(WenxuExport.file(portableMedia(await options.preparedArtwork),exportConfig()),fileTitle()+".html","text/html;charset=utf-8");notify("已下载 HTML。打开文件即可复制正文。");break;
-    case "copy-metadata":
-      if (await copy(null,[docTitle(state.doc),state.doc.summary].filter(Boolean).join("\n"))) notify("已复制标题和摘要。");
-      break;
-    case "copy-html": {
-      const doc = portableMedia(await options.preparedArtwork);
-      const html = C.article(doc,exportConfig());
-      if (await copy(html,C.plain(html))) notify("已复制正文富文本，可以粘贴到公众号后台。");
-      else docDialog("copy-help","复制正文",'<p>当前浏览器没有写入剪贴板。可打开下方可复制预览，选中正文后手动复制。</p><iframe sandbox="" title="可复制正文" class="preview-frame desktop"></iframe>',dismiss()+button("返回导出","export"),true);
-      if (state.modal==="copy-help") q("iframe",dlg).srcdoc=C.page(doc,{...exportConfig(),includeTitle:options.exportTitle});
-      break;
-    }
+    case "export-article": await exportArticle(el);break;
     case "help": help();break;
     case "close": closeDialog();break;
     case "use-server": await resolveConflict(false);break;
@@ -243,11 +231,36 @@ async function handleAction(action,value,el) {
   }
 }
 
+function deleteBlock(id) {
+  mutate(()=>{
+    state.doc.blocks=state.doc.blocks.filter(item=>item.id!==id);
+    state.selected=null;
+    stickerPicker.selected=null;
+  });
+}
+let pickedSvg;
+function pickSvg(svg) {
+  pickedSvg?.removeAttribute("data-picked-svg");
+  pickedSvg=svg;
+  pickedSvg?.setAttribute("data-picked-svg","");
+}
+function selectCanvasBlock(target) {
+  const block=target.closest(".block");
+  if (!block) return;
+  selectBlock(block.dataset.block,false,target.closest(".sticker-node")?.dataset.layer ?? null);
+}
 document.addEventListener("click",event=>{
   if (!state.doc) return;
   const action = event.target.closest("[data-action]");
   const block = event.target.closest(".block");
-  if (block) selectBlock(block.dataset.block);
+  if (block) {
+    selectCanvasBlock(event.target);
+    const editable=event.target.closest(".imported-edit");
+    let graphic=editable && event.target.closest("svg");
+    while (graphic?.parentElement.closest("svg")) graphic=graphic.parentElement.closest("svg");
+    if (graphic || !event.target.closest("button,input,select,textarea,[contenteditable],summary")) block.focus({preventScroll:true});
+    pickSvg(graphic || null);
+  } else if (action?.dataset.action!=="sticker-select") pickSvg(null);
   if (action && !action.disabled) {
     event.preventDefault();
     handleAction(action.dataset.action,action.dataset.value,action).catch(error=>notify(error.message || "操作失败。"));
@@ -275,6 +288,10 @@ document.addEventListener("change",event=>{
   else if (input.id==="sticker-file") {const file=input.files[0];input.value="";customSticker(file).catch(error=>notify(error.message));}
   else if (input.id==="fx-file") {const files=[...input.files];input.value="";uploadFX(files).catch(error=>notify(error.message));}
   else if (input.id.startsWith("fx-")) patchFX(input);
+  else if (input.dataset.exportSelect) {
+    options[input.dataset.exportSelect]=input.value;
+    exportDialog(input.id);
+  }
   else if (input.dataset.export) options[input.dataset.export]=input.checked;
   else if (input.id==="format-size" && input.value) {markText("fontSize",input.value);input.value="";}
   else if (input.id==="format-color") markText("foreColor",input.value);
@@ -282,8 +299,7 @@ document.addEventListener("change",event=>{
   else if (input.id==="import-file") {const file=input.files[0];input.value="";if (file) readImport(file).catch(error=>notify(error.message));}
 });
 document.addEventListener("focusin",event=>{
-  const block = event.target.closest(".block");
-  if (block) selectBlock(block.dataset.block);
+  selectCanvasBlock(event.target);
 });
 document.addEventListener("focusout",event=>{
   if (["article-title","article-author"].includes(event.target.id) || richTarget(event.target)) state.editingKey=null;
@@ -302,55 +318,250 @@ document.addEventListener("paste",event=>{
   else document.execCommand("insertText",false,clipboard.getData("text/plain"));
   updateField(event.target);
 });
+function deleteGraphic() {
+  const item=selected();
+  if (!item) return false;
+  const layer=layerFor();
+  if (layer) stickerAction("sticker-delete",layer.id);
+  else if (item.type==="html" && pickedSvg?.isConnected && pickedSvg.closest(".block")?.dataset.block===item.id) {
+    const editable=pickedSvg.closest(".imported-edit");
+    const at=all("svg",editable).indexOf(pickedSvg);
+    const copy=editable.cloneNode(true);
+    all("svg",copy)[at].remove();
+    const source=C.sanitizeBrowser(copy.innerHTML).trim();
+    if (source) mutate(()=>{item.source=source;});
+    else deleteBlock(item.id);
+    pickSvg(null);
+  } else if (["svg","fold","motion","imagefx","swap"].includes(item.type)) deleteBlock(item.id);
+  else return false;
+  return true;
+}
+const editorCommands={n:"paragraph",d:"copy-block",i:"import",p:"preview",e:"export"};
+const textCommands={b:"bold",i:"italic",u:"underline"};
+function shortcutAction(action,value,target) {
+  handleAction(action,value,target).catch(error=>notify(error.message || "操作失败。"));
+}
 document.addEventListener("keydown",event=>{
-  if (!state.doc || dlg.open || !(event.ctrlKey||event.metaKey)) return;
-  const key = event.key.toLowerCase();
-  if (["z","y","s"].includes(key)) {
+  if (!state.doc || dlg.open || event.defaultPrevented || event.isComposing) return;
+  const target=event.target;
+  const key=event.key.toLowerCase();
+  const modifier=event.ctrlKey || event.metaKey;
+  const rich=richTarget(target);
+  const typing=target.closest("input,textarea,select,[contenteditable]");
+  if (modifier && event.altKey && !event.shiftKey && !event.getModifierState("AltGraph")) {
+    const letter=(/^Key([A-Z])$/.exec(event.code)?.[1] ?? key).toLowerCase();
+    const command=Object.hasOwn(editorCommands,letter)?editorCommands[letter]:null;
+    if (command && !event.repeat && (command!=="copy-block" || state.selected)) {
+      event.preventDefault();
+      shortcutAction(command,state.selected,target);
+    }
+    return;
+  }
+  if (modifier && !event.altKey) {
+    if (key==="z" || key==="y" && event.ctrlKey && !event.shiftKey) {
+      if (typing && !rich && !target.matches("#article-title,#article-author")) return;
+      event.preventDefault();
+      undo(key==="y" || event.shiftKey);
+    } else if (key==="s" && !event.shiftKey) {
+      event.preventDefault();
+      if (!event.repeat) save().then(ok=>notify(ok?"草稿已保存。":state.conflict?"草稿版本有更新，可点击底栏处理。":"自动保存尚未完成，将继续重试。"));
+    } else if (rich && !event.shiftKey && (Object.hasOwn(textCommands,key) || key==="k")) {
+      event.preventDefault();
+      if (event.repeat) return;
+      savedRange();
+      if (key==="k") shortcutAction("link",null,target);
+      else markText(textCommands[key]);
+    }
+    return;
+  }
+  if (modifier || typing) return;
+  if (state.selected && event.altKey && !event.shiftKey && ["ArrowUp","ArrowDown"].includes(event.key)) {
     event.preventDefault();
-    if (key==="s") {save();notify(state.conflict?"请先处理 CLI 版本冲突。":"已请求保存草稿。");}
-    else undo(key==="y" || event.shiftKey);
+    moveBlock(state.selected,event.key==="ArrowUp"?-1:1);
+    q(".block.selected .block-grip",paper)?.focus({preventScroll:true});
+  } else if (!event.altKey && !event.shiftKey && !event.repeat) {
+    if (key==="escape" && state.selected) {
+      event.preventDefault();
+      selectBlock(null);
+      pickSvg(null);
+    }
+    if (["delete","backspace"].includes(key) && deleteGraphic()) event.preventDefault();
   }
 });
-document.addEventListener("visibilitychange",()=>{if (document.hidden) save();});
+document.addEventListener("visibilitychange",()=>{if (document.hidden) saveBeforeExit();});
+window.addEventListener("pagehide",saveBeforeExit);
 window.addEventListener("resize",fitTitle);
 dlg.addEventListener("close",()=>{state.modal="";});
 document.addEventListener("dragstart",event=>{
-  const block = event.target.closest("[data-drag-block]");
   const tile = event.target.closest("[data-template][draggable=true]");
-  const asset = event.target.closest("[data-asset]");
-  if (!block && !tile && !asset) return;
-  state.drag=block?{kind:"block",id:block.dataset.dragBlock}:tile?{kind:"template",id:tile.dataset.template}:{kind:"asset",id:asset.dataset.asset};
+  if (!tile) return;
+  state.drag={kind:"template",id:tile.dataset.template};
   event.dataTransfer.setData("text/plain",state.drag.id);
-  event.dataTransfer.effectAllowed=block?"move":"copy";
+  event.dataTransfer.effectAllowed="copy";
 });
 function clearDrop() {
-  all(".drop-target",paper).forEach(node=>node.classList.remove("drop-target"));
+  all(".drop-target,.photo-frame-drop",paper).forEach(node=>node.classList.remove("drop-target","photo-frame-drop"));
 }
 paper.addEventListener("dragover",event=>{
   if (!state.drag && !event.dataTransfer.types.includes("Files")) return;
   event.preventDefault();
-  event.dataTransfer.dropEffect=state.drag?.kind==="block"?"move":"copy";
-  const target=event.target.closest(".block");
-  if (target && !target.classList.contains("drop-target")) {clearDrop();target.classList.add("drop-target");}
+  event.dataTransfer.dropEffect="copy";
+  const frame=dropPhotoTarget(event);
+  const target=frame ?? event.target.closest(".block");
+  const marker=frame?"photo-frame-drop":"drop-target";
+  if (!target?.classList.contains(marker)) {clearDrop();target?.classList.add(marker);}
+});
+paper.addEventListener("dragleave",event=>{
+  if (!paper.contains(event.relatedTarget)) clearDrop();
 });
 paper.addEventListener("drop",event=>{
   if (!state.drag && !event.dataTransfer.files.length) return;
   event.preventDefault();
   clearDrop();
+  const frame=dropPhotoTarget(event);
+  if (frame) {
+    state.drag=null;
+    fillPhotoFrame(frame.dataset.photoFrame,null,event.dataTransfer.files[0]).catch(error=>notify(error.message));
+    return;
+  }
   let index=state.doc.blocks.findIndex(x=>x.id===event.target.closest(".block")?.dataset.block);
   if (index<0) index=state.doc.blocks.length;
-  if (state.drag?.kind==="block") {
-    const at=state.doc.blocks.findIndex(x=>x.id===state.drag.id);
-    if (at>=0 && at!==index && at+1!==index) mutate(()=>{
-      const [item]=state.doc.blocks.splice(at,1);
-      state.doc.blocks.splice(index>at?index-1:index,0,item);
-      state.selected=item.id;
-    });
-  } else if (state.drag?.kind==="template") addTemplate(state.drag.id,index);
-  else if (state.drag?.kind==="asset") addFromLibrary(state.drag.id,index);
+  if (state.drag?.kind==="template") addTemplate(state.drag.id,index);
   else upload([...event.dataTransfer.files],"insert").catch(error=>notify(error.message));
   state.drag=null;
 });
 document.addEventListener("dragend",()=>{state.drag=null;clearDrop();});
 
+let assetDrag;
+let suppressAssetClick=false;
+document.addEventListener("pointerdown",event=>{
+  const tile=event.target.closest("[data-asset]");
+  if (!tile || event.button!==0 || !event.isPrimary || assetDrag) return;
+  assetDrag={tile,id:tile.dataset.asset,pointer:event.pointerId,x:event.clientX,y:event.clientY,moving:false,doc:state.doc};
+});
+function assetDropAt(x,y) {
+  const hit=document.elementFromPoint(x,y);
+  if (!hit || !paper.contains(hit)) return {};
+  return {frame:hit.closest("[data-photo-frame]"),block:hit.closest("#article-blocks > .block"),paperHit:true};
+}
+document.addEventListener("pointermove",event=>{
+  const drag=assetDrag;
+  if (!drag || event.pointerId!==drag.pointer) return;
+  if (!drag.moving) {
+    if (Math.hypot(event.clientX-drag.x,event.clientY-drag.y)<5) return;
+    drag.moving=true;
+    drag.tile.setPointerCapture(event.pointerId);
+    drag.tile.classList.add("asset-lifting");
+  }
+  const {frame,block}=assetDropAt(event.clientX,event.clientY);
+  clearDrop();
+  if (frame) frame.classList.add("photo-frame-drop");
+  else block?.classList.add("drop-target");
+});
+function endAssetDrag(event) {
+  const drag=assetDrag;
+  if (!drag || event.pointerId!==drag.pointer) return;
+  assetDrag=null;
+  if (!drag.moving) return;
+  drag.tile.classList.remove("asset-lifting");
+  clearDrop();
+  if (event.type!=="pointerup") return;
+  suppressAssetClick=true;
+  setTimeout(()=>{suppressAssetClick=false;},0);
+  if (drag.doc!==state.doc) return;
+  const {frame,block,paperHit}=assetDropAt(event.clientX,event.clientY);
+  if (frame) fillPhotoFrame(frame.dataset.photoFrame,assetByID(drag.id)).catch(error=>notify(error.message));
+  else if (paperHit) {
+    const index=state.doc.blocks.findIndex(item=>item.id===block?.dataset.block);
+    addFromLibrary(drag.id,index<0?state.doc.blocks.length:index);
+  }
+}
+document.addEventListener("pointerup",endAssetDrag);
+document.addEventListener("pointercancel",endAssetDrag);
+document.addEventListener("lostpointercapture",endAssetDrag);
+document.addEventListener("click",event=>{
+  if (!suppressAssetClick || !event.target.closest("[data-asset]")) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+},true);
+
+let blockDrag;
+function updateBlockDrop(drag) {
+  drag.marker?.classList.remove("drop-before","drop-after");
+  drag.marker=null;
+  drag.next=-1;
+  const bounds=scroll.getBoundingClientRect();
+  if (drag.x<bounds.left || drag.x>bounds.right || drag.y<bounds.top || drag.y>bounds.bottom) return;
+  const gap=drag.blocks.findIndex(node=>{
+    const rect=node.getBoundingClientRect();
+    return drag.y<rect.top+rect.height/2;
+  });
+  const index=gap<0?drag.blocks.length:gap;
+  drag.next=index>drag.at?index-1:index;
+  if (drag.next===drag.at) return;
+  drag.marker=drag.blocks[gap] ?? drag.blocks.at(-1);
+  drag.marker.classList.add(gap<0?"drop-after":"drop-before");
+}
+function scrollBlockDrag() {
+  const drag=blockDrag;
+  if (!drag?.moving) return;
+  const bounds=scroll.getBoundingClientRect();
+  if (drag.x>=bounds.left && drag.x<=bounds.right && drag.y>=bounds.top && drag.y<=bounds.bottom) {
+    const edge=44;
+    const speed=drag.y<bounds.top+edge?-(bounds.top+edge-drag.y):Math.max(0,drag.y-bounds.bottom+edge);
+    if (speed) {
+      const top=scroll.scrollTop;
+      scroll.scrollTop+=speed/4;
+      if (scroll.scrollTop!==top) updateBlockDrop(drag);
+    }
+  }
+  drag.frame=requestAnimationFrame(scrollBlockDrag);
+}
+paper.addEventListener("pointerdown",event=>{
+  const grip=event.target.closest("[data-drag-block]");
+  if (!grip || event.button!==0 || !event.isPrimary || blockDrag) return;
+  const blocks=all("#article-blocks > .block",paper);
+  const at=blocks.indexOf(grip.closest(".block"));
+  if (at<0) return;
+  const id=grip.dataset.dragBlock;
+  event.preventDefault();
+  grip.focus({preventScroll:true});
+  grip.setPointerCapture(event.pointerId);
+  blockDrag={grip,id,blocks,at,doc:state.doc,pointer:event.pointerId,startX:event.clientX,startY:event.clientY,moving:false};
+});
+paper.addEventListener("pointermove",event=>{
+  const drag=blockDrag;
+  if (!drag || event.pointerId!==drag.pointer) return;
+  drag.x=event.clientX;
+  drag.y=event.clientY;
+  if (!drag.moving) {
+    if (Math.hypot(drag.x-drag.startX,drag.y-drag.startY)<4) return;
+    drag.moving=true;
+    drag.blocks[drag.at].classList.add("block-lifting");
+    drag.frame=requestAnimationFrame(scrollBlockDrag);
+  }
+  updateBlockDrop(drag);
+});
+function endBlockDrag(event) {
+  const drag=blockDrag;
+  if (!drag || event.pointerId!==drag.pointer) return;
+  blockDrag=null;
+  if (drag.moving && event.type==="pointerup") {
+    drag.x=event.clientX;
+    drag.y=event.clientY;
+    updateBlockDrop(drag);
+  }
+  cancelAnimationFrame(drag.frame);
+  drag.blocks[drag.at].classList.remove("block-lifting");
+  drag.marker?.classList.remove("drop-before","drop-after");
+  if (drag.moving && event.type==="pointerup" && drag.doc===state.doc && drag.grip.isConnected && drag.next>=0) {
+    reorderBlock(drag.id,drag.next);
+    q(".block.selected .block-grip",paper)?.focus({preventScroll:true});
+  }
+}
+paper.addEventListener("pointerup",endBlockDrag);
+paper.addEventListener("pointercancel",endBlockDrag);
+paper.addEventListener("lostpointercapture",endBlockDrag);
+
+C.enableImageGestures(document);
 boot().catch(error=>{notify(error.message);});

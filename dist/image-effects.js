@@ -1,15 +1,15 @@
 
-const fx = {id:null,mode:"switch",ratio:"wide",trigger:"full",duration:.4,label:"",images:[],staged:[]};
-const fxLabel = value => ({"transform":"点击转换","expand":"点击展开 / 收起","switch":"点击切换"})[value];
+const fx = {id:null,mode:"switch",ratio:"wide",trigger:"full",duration:.48,label:"",images:[],staged:[]};
 const fxSelect = (id,label,current,choices) => '<label class="dialog-field" for="'+id+'">'+label+'<select id="'+id+'">'+choices.map(([key,name])=>'<option value="'+key+'"'+(current===key?" selected":"")+'>'+name+'</option>').join("")+'</select></label>';
 const fxItem = () => C.block("imagefx",{id:fx.id ?? "draft-image-fx",label:e(fx.label),images:fx.images.map(item=>item.src),variant:fx.mode,ratio:fx.ratio,trigger:fx.trigger,duration:fx.duration});
 function openImageFX(item,value) {
   const group = [...state.data.assets,...L.builtin];
   fx.id = item?.id ?? null;
-  fx.mode = item?.variant ?? (Object.hasOwn(C.imageModes,value) ? value : "switch");
+  const mode=item?.variant ?? value;
+  fx.mode = Object.hasOwn(C.imageModes,mode) ? mode : "switch";
   fx.ratio = item?.ratio ?? "wide";
   fx.trigger = item?.trigger ?? "full";
-  fx.duration = item?.duration ?? .4;
+  fx.duration = item?.duration ?? .48;
   fx.label = C.plain(item?.label);
   fx.images = (item?.images ?? []).filter(Boolean).map((src,i)=>group.find(asset=>asset.src===src) ?? {name:"图片 "+(i+1),src});
   fx.staged = [];
@@ -17,18 +17,20 @@ function openImageFX(item,value) {
 }
 function displayFX() {
   const assets = [...state.data.assets,...L.builtin];
+  const swipe=fx.mode==="swipe";
+  const fades=fx.mode==="transform" || fx.mode==="switch";
   const choices = '<option value="">从图库选一张</option>'+assets.map(a=>'<option value="'+e(a.id)+'">'+e(a.name)+'</option>').join("");
   const body = '<div class="fx-layout"><div class="fx-controls">'
     +'<div class="library-heading">选择互动方式</div>'+segment("fx-mode",Object.entries(C.imageModes),fx.mode)
-    +'<p class="fx-description">'+({transform:"使用两张图片。点击切换前后画面并淡入，再点一次回到原图。",expand:"第 1 张是封面。点击后展开下方图片，再点击封面收起。",switch:"按排列顺序切换图片，到最后一张后回到第 1 张。"})[fx.mode]+'</p>'
+    +'<p class="fx-description">'+({transform:"用两张图片对比。点击淡入，反复点击可来回切换。",expand:"第 1 张是封面。点击后展开下方图片，再点封面收起。",switch:"点击按顺序淡入下一张，末张再点回到首张，可继续循环。",swipe:"向左滑看下一张，向右滑回上一张。电脑上可拖动图片、使用触控板或方向键。"})[fx.mode]+'</p>'
     +'<div id="fx-pictures"></div><div class="import-file-row fx-buttons">'+button("上传图片","fx-upload",{class:"button outline small",icon:"upload"})+'<select aria-label="从图库选一张" id="fx-library">'+choices+'</select></div>'
     +'<div class="import-file-row fx-url"><input type="url" id="fx-url" aria-label="图片网址" placeholder="https://…">'+button("添加网址","fx-url",{class:"button outline small"})+'</div>'
     +'<div class="fx-parameters">'+fxSelect("fx-ratio","图片比例",fx.ratio,[["wide","横向 16:9"],["square","正方形 1:1"],["portrait","竖向 5:6"]])
-    +fxSelect("fx-trigger","点击区域",fx.trigger,[["full","整张图片"],["bottom","底部区域"]])+'</div>'
-    +field("fx-label","提示文字（可留空）",fx.label,"text",'maxlength="24" placeholder="'+e(fxLabel(fx.mode))+'"')
-    +(fx.mode==="transform" ? field("fx-duration","淡入时长（秒）",fx.duration,"number",'min="0.4" max="3" step="0.1"') : "")
-    +'</div><div class="fx-result"><div class="library-heading">互动预览</div><div id="fx-stage" class="fx-stage"></div><p class="settings-note">导出时选「SVG 互动」保留点击效果。选「公众号静态」时会依次显示图片。</p></div></div>';
-  docDialog("imagefx","SVG 图片互动",body,button("复制 SVG 源码","fx-copy",{disabled:true,icon:"code"})+dismiss()+confirmButton(fx.id?"保存互动":"插入文章","fx-commit",{disabled:true,icon:"check"}),true);
+    +(swipe?"":fxSelect("fx-trigger","点击区域",fx.trigger,[["full","整张图片"],["bottom","底部区域"]]))+'</div>'
+    +field("fx-label","提示文字（可留空）",fx.label,"text",'maxlength="24" placeholder="'+e(C.imageModes[fx.mode])+'"')
+    +(fades ? field("fx-duration","过渡时长（秒）",fx.duration,"number",'min="0.4" max="3" step="0.1"') : "")
+    +'</div><div class="fx-result"><div class="library-heading">互动预览</div><div id="fx-stage" class="fx-stage"></div><p class="settings-note">导出公众号正文时，在「导出设置」中选择「SVG 互动」保留滑动和点击。选择静态时会依次显示图片。</p></div></div>';
+  docDialog("imagefx","SVG 图片互动",body,button(swipe?"复制滑动 HTML":"复制 SVG 源码","fx-copy",{disabled:true,icon:"code"})+dismiss()+confirmButton(fx.id?"保存互动":"插入文章","fx-commit",{disabled:true,icon:"check"}),true);
   renderFX();
 }
 function renderFX() {
@@ -43,7 +45,7 @@ function renderFX() {
   q('[data-action="fx-commit"]',dlg).disabled = !ready;
   q("#fx-stage").innerHTML = ready
     ? C.imageEffectSVG(fxItem(),state.doc.settings.theme,"wx-imagefx-preview")
-    : empty(fx.images.length>max?"点击转换只使用两张图，请移除多余图片。":"添加至少两张图片后，可在这里点击测试。","image");
+    : empty(fx.images.length>max?"点击转换只使用两张图，请移除多余图片。":"添加至少两张图片后，可在这里测试。","image");
 }
 function appendFX(items,staged=false) {
   const max = fx.mode==="transform"?2:8;
@@ -101,7 +103,7 @@ async function imageFXAction(action,value) {
   if (projectItem.images.length<2 || (fx.mode==="transform" && projectItem.images.length!==2)) return;
   if (action==="fx-copy") {
     const svg=C.imageEffectSVG(projectItem,state.doc.settings.theme,"wxfx-"+C.uid());
-    if (await copy(null,svg)) notify("已复制 SVG 源码。");
+    if (await copy(null,svg)) notify(fx.mode==="swipe"?"已复制包含 SVG 的滑动 HTML。":"已复制 SVG 源码。");
     return;
   }
   if (action==="fx-commit") {

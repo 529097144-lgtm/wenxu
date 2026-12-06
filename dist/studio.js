@@ -15,7 +15,7 @@ const scroll = q("#canvas-scroll");
 const wb = q(".workbench");
 const mobileView = matchMedia("(max-width:650px)");
 const backupName = "wenxu-studio-3";
-const state = {data:null,doc:null,selected:null,pane:"templates",category:"all",query:"",inspect:"style",canvas:"wide",modal:"",past:[],future:[],range:null,currentEdit:null,editingKey:null,assetTarget:null,drag:null,server:false,revision:0,dirty:false,conflict:false,writing:false,generation:0,timer:null};
+const state = {data:null,doc:null,selected:null,pane:"templates",category:"all",query:"",inspect:"style",canvas:"wide",modal:"",past:[],future:[],range:null,currentEdit:null,editingKey:null,assetTarget:null,drag:null,server:false,revision:0,dirty:false,conflict:false,writing:false,timer:null,pendingId:null,changedAt:0,savedAt:0,saveError:false};
 let toastTimer;
 let dbPromise;
 let settingsPanel;
@@ -44,9 +44,13 @@ function storage() {
   dbPromise ??= new Promise((resolve,reject)=>{
     const request = indexedDB.open(backupName,1);
     request.onupgradeneeded = () => request.result.createObjectStore("records");
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db=request.result;
+      db.onversionchange=()=>{db.close();dbPromise=null;};
+      resolve(db);
+    };
     request.onerror = () => reject(request.error);
-  });
+  }).catch(error=>{dbPromise=null;throw error;});
   return dbPromise;
 }
 async function fromDisk(key = "local") {
@@ -55,16 +59,6 @@ async function fromDisk(key = "local") {
     const request = db.transaction("records").objectStore("records").get(key);
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
-  });
-}
-async function toDisk(data,key = "local") {
-  const db = await storage();
-  return new Promise((resolve,reject)=>{
-    const change = db.transaction("records","readwrite");
-    change.objectStore("records").put(data,key);
-    change.oncomplete = resolve;
-    change.onerror = () => reject(change.error);
-    change.onabort = () => reject(change.error ?? Error("浏览器保存已中断"));
   });
 }
 function initial() {
@@ -92,52 +86,6 @@ function loadData(data, id, keepHistory = false) {
   state.currentEdit = null;
   renderAll();
 }
-function status(message = "") {
-  const warning = state.conflict || message.includes("失败");
-  const view = q("#header-save");
-  view.innerHTML = '<span></span>'+e(message || (state.conflict ? "版本冲突" : state.dirty || state.writing ? "保存中" : "已保存"));
-  view.classList.toggle("warn",warning);
-  shell("#sub-save",state.server ? "CLI 工作区" : "本地草稿");
-  shell("#connection",state.server ? state.conflict ? "CLI 版本有更新 · 点击处理" : "已连接 CLI 工作区" : "浏览器本地保存");
-  q("#connection").style.cursor = state.conflict ? "pointer" : "";
-}
-function mark() {
-  state.dirty = true;
-  state.generation++;
-  clearTimeout(state.timer);
-  state.timer = setTimeout(save,300);
-  status();
-}
-async function save() {
-  if (!state.data || !state.dirty || state.writing) return;
-  state.writing = true;
-  const revision = state.generation;
-  const snapshot = C.clone(state.data);
-  try {
-    if (!state.server) await toDisk(snapshot);
-    else {
-      await toDisk(snapshot,"cli-recovery").catch(()=>{});
-      if (!state.conflict) {
-        const response = await fetch("/api/workspace",{method:"PUT",headers:{"Content-Type":"application/json","X-Wenxu-Client":"studio"},body:JSON.stringify({revision:state.revision,data:snapshot})});
-        if (response.status === 409) {
-          state.conflict = true;
-          notify("CLI 已更新草稿。当前编辑已保留，可点击底栏处理。");
-          return;
-        }
-        if (!response.ok) throw Error("CLI 保存失败");
-        state.revision = (await response.json()).revision;
-      } else return;
-    }
-    if (revision === state.generation) state.dirty = false;
-  } catch {
-    status("保存失败");
-    return;
-  } finally {
-    state.writing = false;
-    if (revision !== state.generation && state.dirty) setTimeout(save,300);
-  }
-  status();
-}
 async function readServer() {
   const response = await fetch("/api/workspace",{cache:"no-store"});
   if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) throw Error("CLI 服务器未运行");
@@ -146,21 +94,25 @@ async function readServer() {
   return result;
 }
 async function boot() {
+  let workspace;
   try {
     if (["127.0.0.1","localhost","[::1]"].includes(location.hostname)) {
-      const result = await readServer();
+      workspace=await readServer();
       state.server = true;
-      state.revision = result.revision;
-      const recovering = await fromDisk("cli-recovery").catch(()=>null);
-      loadData(result.revision === 0 && !result.data.docs.length ? initial() : result.data);
-      if (!result.revision) mark();
-      if (recovering && !result.data.docs.length && result.revision > 0) notify("可通过导入草稿备份继续编辑。");
     }
   } catch {state.server = false;}
-  if (!state.server) {
-    const stored = await fromDisk().catch(()=>null);
-    try {loadData(stored || initial());} catch {loadData(initial());notify("旧草稿无法打开，已显示示例草稿。");}
-    if (!stored) mark();
+  if (!workspace) workspace=await readLocalWorkspace().catch(()=>({revision:"",data:null,savedAt:0}));
+  state.revision=workspace.revision;
+  state.savedAt=workspace.savedAt ?? 0;
+  const recovery=await findPending(workspace);
+  const empty=!workspace.data || state.server && workspace.revision===0 && !workspace.data.docs.length;
+  try {
+    loadData(recovery?.data ?? (empty?initial():workspace.data));
+    if (recovery) resumePending(recovery,workspace.revision);
+    else if (empty) mark();
+  } catch {
+    loadData(initial());
+    notify("旧草稿无法打开，已显示示例草稿。");
   }
   setInterval(async()=>{
     if (!state.server || state.dirty || state.writing || state.conflict || document.hidden || dlg.open) return;
@@ -168,6 +120,7 @@ async function boot() {
       const remote = await readServer();
       if (state.dirty || state.writing || state.conflict || remote.revision === state.revision) return;
       state.revision = remote.revision;
+      state.savedAt = 0;
       const active = state.doc.id;
       const previous = state.doc;
       const newer = remote.data.docs.find(item=>item.id===active);
@@ -205,6 +158,12 @@ function undo(redo = false) {
   const from = redo ? state.future : state.past;
   const to = redo ? state.past : state.future;
   if (!from.length) return;
+  const focused=document.activeElement;
+  const block=focused?.closest(".block");
+  const editors=block && all("[contenteditable][data-field]",block);
+  const fieldIndex=editors?.indexOf(focused) ?? -1;
+  const inputId=focused?.matches("#article-title,#article-author") ? focused.id : null;
+  const inputOffset=inputId ? focused.selectionStart : 0;
   to.push(C.clone(state.doc));
   const previous = from.pop();
   state.data.docs[state.data.docs.findIndex(x=>x.id===previous.id)] = previous;
@@ -216,6 +175,18 @@ function undo(redo = false) {
   finishChange();
   renderPaper();
   renderInspector();
+  if (inputId) {
+    const field=q("#"+inputId);
+    field.focus({preventScroll:true});
+    field.setSelectionRange(inputOffset,inputOffset);
+  } else if (fieldIndex>=0) {
+    const sameBlock=q('.block[data-block="'+CSS.escape(block.dataset.block)+'"]',paper);
+    const field=sameBlock && all("[contenteditable][data-field]",sameBlock)[fieldIndex];
+    if (field) {
+      field.focus({preventScroll:true});
+      getSelection()?.collapse(field,field.childNodes.length);
+    }
+  }
 }
 function addProject(doc) {
   state.data.docs.unshift(doc);
@@ -250,10 +221,12 @@ function insert(items, index) {
   if (mobileView.matches) wb.classList.remove("show-library","no-library");
   jump(items[0].id);
 }
-function selectBlock(id,scrollIntoView = false) {
-  if (state.selected !== id) {
+function selectBlock(id,scrollIntoView = false,layerId = null) {
+  if (state.selected !== id || stickerPicker.selected !== layerId) {
     state.selected = id;
+    stickerPicker.selected = layerId;
     all(".block",paper).forEach(node=>node.classList.toggle("selected",node.dataset.block===id));
+    syncStickerSelection();
     renderInspector();
   }
   if (scrollIntoView) jump(id);
@@ -261,13 +234,26 @@ function selectBlock(id,scrollIntoView = false) {
 function jump(id) {
   q('.block[data-block="'+CSS.escape(id)+'"]',paper)?.scrollIntoView({block:"nearest",behavior:"auto"});
 }
+function resizeCorner(handle,element) {
+  const grip=handle.getBoundingClientRect();
+  const box=element.getBoundingClientRect();
+  return {x:grip.left+grip.width/2-box.left-box.width/2,y:grip.top+grip.height/2-box.top-box.height/2};
+}
+function cornerScale({x,y},dx,dy) {
+  return 1+(dx*x+dy*y)/(x*x+y*y || 1);
+}
 function moveBlock(id,direction) {
   const at = state.doc.blocks.findIndex(x=>x.id===id);
-  const next = at+direction;
-  if (at < 0 || next < 0 || next >= state.doc.blocks.length) return;
+  if (at < 0) return;
+  reorderBlock(id,at+direction);
+}
+function reorderBlock(id,next) {
+  const at = state.doc.blocks.findIndex(x=>x.id===id);
+  if (at < 0 || at === next || next < 0 || next >= state.doc.blocks.length) return;
   mutate(()=>{
     const [item] = state.doc.blocks.splice(at,1);
     state.doc.blocks.splice(next,0,item);
+    if (state.selected !== item.id) stickerPicker.selected = null;
     state.selected = item.id;
   });
   jump(id);
@@ -278,6 +264,12 @@ function mini(item) {
   switch (item.mini) {
     case "image": preview = '<img alt="" src="'+L.lake+'" loading="lazy">';break;
     case "title": preview = '<span class="mini-kicker">WENXU</span><span class="mini-title">'+e(C.plain(item.values?.text || item.name))+'</span><i class="mini-rule"></i>';break;
+    case "decorated-title": preview = C.viewBlock({type:"heading",style:{},...item.values},C.defaults,{inner:true});break;
+    case "photo-frame": {
+      const style=C.photoFrames[item.values.frame];
+      preview='<span class="mini-photo-frame"'+C.css({border:style.border,background:style.background,"border-radius":style.radius})+'><span'+C.css({background:style.mat})+'></span></span>';
+      break;
+    }
     case "quote": preview = '<span class="mini-quote">“</span><span class="mini-lines"><i></i><i></i></span>';break;
     case "columns": preview = '<span class="mini-cols"><i></i><i></i></span>';break;
     case "rule": preview = '<i class="mini-rule" style="width:65%;height:1px"></i>';break;
@@ -303,7 +295,7 @@ function libraryResults() {
   if (state.pane === "assets") {
     const items = [...state.data.assets,...L.builtin].filter(a=>a.name.toLowerCase().includes(query));
     content = '<div class="library-buttons">'+button("上传图片","upload",{class:"button primary small",icon:"upload"})+button("图片链接","asset-url",{class:"button outline small",icon:"link"})+'</div><p class="asset-note">点击素材插入，或拖到文章中。</p>'
-      +(items.length ? '<div class="tile-grid">'+items.map(item=>'<div class="tile"><button type="button" class="tile-main" draggable="true" data-asset="'+e(item.id)+'" data-action="asset" data-value="'+e(item.id)+'"><div class="mini"><img src="'+e(item.src)+'" loading="lazy" alt=""></div><span class="tile-label">'+e(item.name)+'</span></button>'+(item.builtin?"":button("","asset-delete",{class:"tile-star asset-remove",icon:"trash",title:"移除素材 "+item.name,value:item.id}))+'</div>').join("")+"</div>" : empty("没有匹配的图片","image"));
+      +(items.length ? '<div class="tile-grid">'+items.map(item=>'<div class="tile"><button type="button" class="tile-main" draggable="false" data-asset="'+e(item.id)+'" data-action="asset" data-value="'+e(item.id)+'"><div class="mini"><img src="'+e(item.src)+'" loading="lazy" alt="" draggable="false"></div><span class="tile-label">'+e(item.name)+'</span></button>'+(item.builtin?"":button("","asset-delete",{class:"tile-star asset-remove",icon:"trash",title:"移除素材 "+item.name,value:item.id}))+'</div>').join("")+"</div>" : empty("没有匹配的图片","image"));
   } else {
     const editions = L.editions.filter(i=>!query || (i.name+i.title).toLowerCase().includes(query));
     const templates = L.list.filter(i=>(state.category==="all"||state.category===i.category) && (!query || (i.name+C.types[i.type]+i.category).toLowerCase().includes(query)));
@@ -356,8 +348,16 @@ function renderInspector() {
   if (item) {
     const st = item.style;
     const bin = [];
+    if (item.type === "heading") bin.push(choice("b.variant","标题样式",[["line","左线标题"],["label","色块小标题"],["center","居中章节标题"],["plain","简约标题"],...Object.entries(C.headingArtwork).map(([key,style])=>[key,style.name])],item.variant));
     if (item.type === "image") {
-      bin.push(control("b.src","图片地址",item.src.startsWith("data:")?"":item.src),control("b.alt","替代文字",item.alt),control("b.url","点击链接",item.url),choice("b.ratio","裁剪比例",[["natural","原比例"],["wide","宽幅"],["square","正方形"]],item.ratio),button("替换图片","replace-asset",{class:"button outline small",icon:"image"}));
+      bin.push(control("b.src","图片地址",item.src.startsWith("data:")?"":item.src),control("b.alt","替代文字",item.alt),control("b.url","点击链接",item.url),
+        choice("b.frame","照片边框",[["","无边框"],...Object.entries(C.photoFrames).map(([key,style])=>[key,style.name])],item.frame),
+        choice("b.ratio","裁剪比例",[["natural",item.frame?"默认 4∶3":"原比例"],["classic","4∶3"],["wide","宽幅"],["square","正方形"],["portrait","竖幅 4∶5"]],item.ratio),
+        button(item.src?"替换图片":"填入图片","replace-asset",{class:"button outline small",icon:"image"}));
+      if (item.frame) bin.push(numeric("b.frameWidth","边框宽度（%）",item.frameWidth,15,100,.1),
+        '<p class="settings-note">拖角点等比缩放外框。按住 Ctrl 拖动照片调整取景，按住 Ctrl 拖角点缩放框内照片。</p>');
+      if (item.frame && item.src) bin.push(numeric("b.cropZoom","照片缩放（%）",item.cropZoom,100,400,1),numeric("b.cropX","横向取景（%）",item.cropX,0,100,1),
+        numeric("b.cropY","纵向取景（%）",item.cropY,0,100,1),button("重置裁剪","reset-photo-crop",{class:"button outline small"}));
     }
     if (item.type === "gallery" || item.type === "swap") {
       bin.push(control("b.images","每行一个图片地址",item.images.filter(url=>!url.startsWith("data:")).join("\n"),"area"),button("追加图片","gallery-upload",{class:"button outline small",icon:"upload"}));
@@ -401,10 +401,10 @@ function editorField(item,key,markup) {
 function renderBlock(item) {
   const selectedClass = item.id === state.selected ? " selected" : "";
   const graphic = markup => ["motion","swap","svg","imagefx"].includes(item.type) ? '<div class="motion-editor'+(item.type==="imagefx"?" fx-canvas":"")+'">'+markup+'</div>' : markup;
-  const placeholder = button('<span>'+icon(item.type==="svg"?"code":"image")+(item.type==="svg"?"添加 SVG 源码":"添加图片")+'</span>',item.type==="svg"?"source":item.type==="image"?"replace-asset":"gallery-upload",{class:"block-preview image-placeholder",value:item.id});
-  const markup = C.viewBlock(item,state.doc.settings,{inner:true,field:(key,value)=>editorField(item,key,value),graphic,placeholder,prefix:"edit",layer:(layer,index)=>renderStickerLayer(item,layer,index)});
-  return '<section class="block'+selectedClass+'" data-block="'+item.id+'" style="'+e(C.styles(C.dimensions(item,state.doc.settings)))+'">'
-    +'<button type="button" class="block-grip" draggable="true" data-drag-block="'+item.id+'" aria-label="拖动调整区块顺序" title="拖动调整区块顺序">'+icon("grip")+'</button>'+markup+'</section>';
+  const placeholder = button('<span>'+icon(item.type==="svg"?"code":"image")+(item.type==="svg"?"添加 SVG 源码":item.frame?"拖入照片，或点击选择":"添加图片")+'</span>',item.type==="svg"?"source":item.type==="image"?"replace-asset":"gallery-upload",{class:"block-preview image-placeholder",value:item.id});
+  const markup = C.viewBlock(item,state.doc.settings,{inner:true,field:(key,value)=>editorField(item,key,value),graphic,placeholder,prefix:"edit",layer:(layer,index)=>renderStickerLayer(item,layer,index),frame:renderPhotoFrame});
+  return '<section class="block'+selectedClass+'" tabindex="-1" data-block="'+item.id+'" style="'+e(C.styles(C.dimensions(item,state.doc.settings)))+'">'
+    +'<button type="button" class="block-grip" data-drag-block="'+item.id+'" aria-label="拖动调整区块顺序" title="拖动调整区块顺序">'+icon("grip")+'</button>'+markup+'</section>';
 }
 function fitTitle() {
   const title = q("#article-title");

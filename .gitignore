@@ -1,4 +1,5 @@
 .wenxu/
+.openai/
 node_modules/
 __pycache__/
 *.tgz
