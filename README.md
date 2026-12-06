@@ -4,7 +4,7 @@
 
 ## 下载
 
-- **Windows 桌面版** · 在 [Releases](https://github.com/529097144-lgtm/wenxu/releases/latest) 下载 `文序-桌面版-Windows-x64.zip`，解压后运行 `Wenxu.exe`。需要 Windows 10/11、.NET Framework 4.8 和 Microsoft Edge WebView2 Runtime。
+- **Windows 桌面版** · 在 [Releases](https://github.com/529097144-lgtm/wenxu/releases/latest) 下载 `wenxu-desktop-windows-x64-1.1.8.zip`，解压后运行 `Wenxu.exe`。需要 Windows 10/11、.NET Framework 4.8 和 Microsoft Edge WebView2 Runtime。
 - **源码运行** · 按下方「快速开始」启动本地服务，或直接打开 `dist/index.html`。
 
 ## 主要功能
