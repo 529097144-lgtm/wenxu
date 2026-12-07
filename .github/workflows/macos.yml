@@ -1,0 +1,37 @@
+name: Build macOS desktop app
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: desktop/macos
+      - run: npm test
+        working-directory: desktop/macos
+      - run: npm run build -- ${{ matrix.arch }}
+        working-directory: desktop/macos
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wenxu-macos-${{ matrix.arch }}
+          path: .wenxu/macos/Wenxu-macOS-*-${{ matrix.arch }}.zip
+          include-hidden-files: true
+          if-no-files-found: error

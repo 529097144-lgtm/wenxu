@@ -358,17 +358,19 @@ async function exportArticle(trigger) {
   }
 }
 function help() {
+  const command = macKeyboard ? "⌘" : "Ctrl";
+  const option = macKeyboard ? "⌥" : "Alt";
   const shortcuts=[
-    ["Ctrl + Z","撤销"],["Ctrl + Shift + Z 或 Ctrl + Y","重做"],["Ctrl + S","立即保存"],
-    ["Ctrl + B / I / U","正文加粗 / 斜体 / 下划线"],["Ctrl + K","给正文插入链接"],
-    ["Ctrl + Alt + N","插入正文段落"],["Ctrl + Alt + D","复制选中区块"],
-    ["Ctrl + Alt + I / P / E","打开导入 / 预览 / 导出"],["Alt + ↑ / ↓","上移 / 下移选中区块"],
+    [command+" + Z","撤销"],[macKeyboard ? "⌘ + Shift + Z" : "Ctrl + Shift + Z 或 Ctrl + Y","重做"],[command+" + S","立即保存"],
+    [command+" + B / I / U","正文加粗 / 斜体 / 下划线"],[command+" + K","给正文插入链接"],
+    [command+" + "+option+" + N","插入正文段落"],[command+" + "+option+" + D","复制选中区块"],
+    [command+" + "+option+" + I / P / E","打开导入 / 预览 / 导出"],[option+" + ↑ / ↓","上移 / 下移选中区块"],
     ["Delete","删除选中的 SVG 或贴纸"],["Esc","退出区块选中或关闭对话框"]
   ];
   docDialog("help","使用文序",'<p><strong>编辑文章</strong><br>从左侧选择一个模板插入。点按正文可以修改文字，拖动区块左侧把手可以调整顺序。右侧可设置版式和查看结构。</p>'
     +'<p><strong>导入与导出</strong><br>导入支持 HTML 文件、源码、Markdown 和草稿备份。导出后，把正文富文本粘贴到公众号草稿，在微信内预览。</p>'
     +'<p><strong>CLI 工作区</strong><br>从项目目录运行 <code>node wenxu.mjs serve</code>，再打开终端显示的本地网址。运行 <code>node wenxu.mjs help</code> 查看可供 AI 调用的命令。</p>'
-    +'<h3>快捷键</h3><p>Mac 用 ⌘ 对应 Ctrl，Option 对应 Alt，重做用 ⌘ + Shift + Z。区块操作在选中区块后使用。</p>'
+    +'<h3>快捷键</h3><p>选中区块后即可使用区块快捷键。</p>'
     +'<dl class="shortcut-list">'+shortcuts.map(([keys,action])=>'<dt>'+action+'</dt><dd><kbd>'+keys+'</kbd></dd>').join("")+'</dl>',dismiss());
 }
 function conflict() {

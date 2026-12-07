@@ -14,6 +14,7 @@ const paper = q("#paper");
 const scroll = q("#canvas-scroll");
 const wb = q(".workbench");
 const mobileView = matchMedia("(max-width:650px)");
+const macKeyboard = /^Mac/i.test(navigator.userAgentData?.platform ?? navigator.platform);
 const backupName = "wenxu-studio-3";
 const state = {data:null,doc:null,selected:null,pane:"templates",category:"all",query:"",inspect:"style",canvas:"wide",modal:"",past:[],future:[],range:null,currentEdit:null,editingKey:null,assetTarget:null,drag:null,server:false,revision:0,dirty:false,conflict:false,writing:false,timer:null,pendingId:null,changedAt:0,savedAt:0,saveError:false};
 let toastTimer;
@@ -354,8 +355,11 @@ function renderInspector() {
         choice("b.frame","照片边框",[["","无边框"],...Object.entries(C.photoFrames).map(([key,style])=>[key,style.name])],item.frame),
         choice("b.ratio","裁剪比例",[["natural",item.frame?"默认 4∶3":"原比例"],["classic","4∶3"],["wide","宽幅"],["square","正方形"],["portrait","竖幅 4∶5"]],item.ratio),
         button(item.src?"替换图片":"填入图片","replace-asset",{class:"button outline small",icon:"image"}));
-      if (item.frame) bin.push(numeric("b.frameWidth","边框宽度（%）",item.frameWidth,15,100,.1),
-        '<p class="settings-note">拖角点等比缩放外框。按住 Ctrl 拖动照片调整取景，按住 Ctrl 拖角点缩放框内照片。</p>');
+      if (item.frame) {
+        const key = macKeyboard ? "⌘" : "Ctrl";
+        bin.push(numeric("b.frameWidth","边框宽度（%）",item.frameWidth,15,100,.1),
+          '<p class="settings-note">拖角点等比缩放外框。按住 '+key+' 时，拖动照片调整取景，拖动角点缩放框内照片。</p>');
+      }
       if (item.frame && item.src) bin.push(numeric("b.cropZoom","照片缩放（%）",item.cropZoom,100,400,1),numeric("b.cropX","横向取景（%）",item.cropX,0,100,1),
         numeric("b.cropY","纵向取景（%）",item.cropY,0,100,1),button("重置裁剪","reset-photo-crop",{class:"button outline small"}));
     }

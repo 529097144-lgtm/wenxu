@@ -4,8 +4,17 @@
 
 ## 下载
 
-- **Windows 桌面版** · 在 [Releases](https://github.com/529097144-lgtm/wenxu/releases/latest) 下载 `wenxu-desktop-windows-x64-1.1.8.zip`，解压后运行 `Wenxu.exe`。需要 Windows 10/11、.NET Framework 4.8 和 Microsoft Edge WebView2 Runtime。
-- **源码运行** · 按下方「快速开始」启动本地服务，或直接打开 `dist/index.html`。
+安装包都在 [Releases](https://github.com/529097144-lgtm/wenxu/releases/latest) 页，按系统选择：
+
+| 系统 | 文件 | 说明 |
+| --- | --- | --- |
+| Windows x64 | `wenxu-windows-x64-1.1.8.zip` | 解压后运行 `Wenxu.exe`。需要 Windows 10/11、.NET Framework 4.8、Microsoft Edge WebView2 Runtime |
+| macOS（Apple 芯片） | `wenxu-macos-arm64-1.1.8.zip` | 适用于 M1 / M2 / M3 / M4，解压后把 `文序.app` 拖进「应用程序」 |
+| macOS（Intel 芯片） | `wenxu-macos-x64-1.1.8.zip` | 适用于 Intel 处理器的 Mac，解压后把 `文序.app` 拖进「应用程序」 |
+
+macOS 桌面版支持 macOS 13 及以上。安装包未做 Apple 开发者公证，首次打开若提示「无法验证开发者」：右键点 `文序.app` → 选「打开」→ 再点一次「打开」；或执行 `xattr -dr com.apple.quarantine /Applications/文序.app`。
+
+也可以不装桌面版，按下方「快速开始」从源码运行（需要 Node.js 20+），或直接打开 `dist/index.html` 使用网页版；macOS 桌面版还可以从源码自行构建，见下方「构建 macOS 桌面版」。
 
 ## 主要功能
 
@@ -25,7 +34,20 @@ node wenxu.mjs serve
 
 打开 [http://127.0.0.1:4173](http://127.0.0.1:4173) 即可编辑。通过此地址打开时，界面、CLI 和 MCP 使用同一工作区，草稿保存在 `.wenxu/workspace.json`。网页会自动保存，也会载入 CLI 带来的改动。并发提交遇到版本冲突时，网页可保留编辑副本，CLI 会提示重新读取。
 
-也可以直接打开 `dist/index.html` 排版，草稿保存在当前浏览器，可用草稿 JSON 在工作区之间迁移。导出 Word 请通过本地服务或 Windows 桌面版使用。
+也可以直接打开 `dist/index.html` 排版，草稿保存在当前浏览器，可用草稿 JSON 在工作区之间迁移。导出 Word 请使用本地服务或桌面版。
+
+## 构建 macOS 桌面版
+
+在 Mac 上安装 Node.js 22.12 或更高版本，并从仓库根目录运行以下命令。
+
+```sh
+npm ci --prefix desktop/macos
+npm run build --prefix desktop/macos
+```
+
+默认构建当前 Mac 的架构，也可在构建命令末尾加 `-- arm64` 或 `-- x64`。ZIP 会生成在 `.wenxu/macos/`，解压后得到「文序.app」。仓库维护者也可以在 GitHub Actions 手动运行「Build macOS desktop app」，构建两个架构的 ZIP。构建使用临时签名，公开分发时可另外进行 Apple Developer ID 签名和公证。
+
+Mac 桌面版沿用文序的导入、排版和导出功能。用 ⌘S 保存、⌘Z 撤销、⌘⇧Z 重做，按住 ⌘ 可调整框内照片的裁剪。导出文件时可在保存窗口选择位置。桌面草稿保存在 `~/Library/Application Support/Wenxu`，从网页版或 Windows 迁移时可导出并导入草稿 JSON。
 
 ## 导入与排版
 
